@@ -186,6 +186,12 @@ forge script script/Deploy.s.sol:Deploy \
   --broadcast
 ```
 
+When deploying to Arc Testnet with a real stablecoin, set `USDC_ADDRESS` to the Arc testnet USDC ERC-20 wrapper:
+
+```bash
+export USDC_ADDRESS=0x3600000000000000000000000000000000000000
+```
+
 ### Workflow
 
 **1. User Deposits USDC**

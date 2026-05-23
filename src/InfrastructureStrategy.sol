@@ -94,7 +94,7 @@ contract InfrastructureStrategy is IStrategy, Ownable {
      * @notice Calculate and realize yield from infrastructure holdings
      * @return Yield amount in USDC
      */
-    function realizeYield() external returns (uint256) {
+    function realizeYield() public returns (uint256) {
         require(msg.sender == vault, "Only vault");
         require(deployedAmount > 0, "No deployed amount");
 
