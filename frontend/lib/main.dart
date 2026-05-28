@@ -33,8 +33,35 @@ class RealWorldArcApp extends StatefulWidget {
   State<RealWorldArcApp> createState() => _RealWorldArcAppState();
 }
 
+Future<AppStateService> _createAppState(String address) async {
+  final arcService = ArcService(rpcUrl: arcRpcUrl);
+  final client = Web3Client(arcRpcUrl, http.Client());
+  final vaultService = VaultService(
+    rpcClient: client,
+    vaultAddress: vaultAddress,
+    usdcAddress: arcUsdcAddress,
+  );
+
+  final appState = AppStateService(
+    arcService: arcService,
+    vaultService: vaultService,
+    userAddress: address,
+  );
+  await appState.initialize();
+  return appState;
+}
+
 class _RealWorldArcAppState extends State<RealWorldArcApp> {
+  final WalletManager _walletManager = WalletManager();
   AppStateService? _appState;
+
+  Future<void> _signOut() async {
+    _appState?.dispose();
+    await _walletManager.disconnect();
+    setState(() {
+      _appState = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,19 +73,29 @@ class _RealWorldArcAppState extends State<RealWorldArcApp> {
       ),
       home: _appState == null
           ? OnboardingPage(
+              walletManager: _walletManager,
               onConnected: (appState) {
                 setState(() => _appState = appState);
               },
             )
-          : MainScaffold(appState: _appState!),
+          : MainScaffold(
+              appState: _appState!,
+              onSignOut: _signOut,
+              walletType: _walletManager.walletType,
+            ),
     );
   }
 }
 
 class OnboardingPage extends StatefulWidget {
+  final WalletManager walletManager;
   final ValueChanged<AppStateService> onConnected;
 
-  const OnboardingPage({super.key, required this.onConnected});
+  const OnboardingPage({
+    super.key,
+    required this.walletManager,
+    required this.onConnected,
+  });
 
   @override
   State<OnboardingPage> createState() => _OnboardingPageState();
@@ -67,7 +104,6 @@ class OnboardingPage extends StatefulWidget {
 class _OnboardingPageState extends State<OnboardingPage> {
   final TextEditingController _privateKeyController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
-  final WalletManager _walletManager = WalletManager();
   bool _isLoading = false;
   String _error = '';
   String? _selectedWalletType;
@@ -79,10 +115,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Future<void> _initializeWalletManager() async {
-    await _walletManager.initialize();
+    await widget.walletManager.initialize();
     // Check if wallet was previously connected
-    if (_walletManager.isConnected) {
-      _continueWithConnectedWallet();
+    if (widget.walletManager.isConnected) {
+      await _continueWithConnectedWallet();
     }
   }
 
@@ -104,7 +140,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         usdcAddress: arcUsdcAddress,
       );
 
-      _walletManager.updateBalances(
+      widget.walletManager.updateBalances(
         balances['native'] ?? 0.0,
         balances['usdc'] ?? 0.0,
       );
@@ -130,7 +166,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
     });
 
     try {
-      final address = await _walletManager.connectWithPrivateKey(privateKey);
+      final address = await widget.walletManager.connectWithPrivateKey(
+        privateKey,
+      );
       await _fetchAndSetBalances(address.hexEip55);
       if (!mounted) return;
       await _initializeAppState(address.hexEip55);
@@ -159,11 +197,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
       EthereumAddress ethereumAddr;
 
       if (walletType == 'metamask') {
-        ethereumAddr = await _walletManager.connectWithMetaMask(address);
+        ethereumAddr = await widget.walletManager.connectWithMetaMask(address);
       } else if (walletType == 'phantom') {
-        ethereumAddr = await _walletManager.connectWithPhantom(address);
+        ethereumAddr = await widget.walletManager.connectWithPhantom(address);
       } else if (walletType == 'walletconnect') {
-        ethereumAddr = await _walletManager.connectWithWalletConnect(address);
+        ethereumAddr = await widget.walletManager.connectWithWalletConnect(
+          address,
+        );
       } else {
         throw Exception('Unknown wallet type');
       }
@@ -182,21 +222,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// Initialize app state and navigate to dashboard
   Future<void> _initializeAppState(String address) async {
     try {
-      final arcService = ArcService(rpcUrl: arcRpcUrl);
-      final client = Web3Client(arcRpcUrl, http.Client());
-      final vaultService = VaultService(
-        rpcClient: client,
-        vaultAddress: vaultAddress,
-        usdcAddress: arcUsdcAddress,
-      );
-
-      final appState = AppStateService(
-        arcService: arcService,
-        vaultService: vaultService,
-        userAddress: address,
-      );
-      await appState.initialize();
-
+      final appState = await _createAppState(address);
       if (!mounted) return;
       widget.onConnected(appState);
     } catch (e) {
@@ -209,7 +235,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   /// Continue with previously connected wallet
   Future<void> _continueWithConnectedWallet() async {
-    final address = _walletManager.displayAddress;
+    final address = widget.walletManager.displayAddress;
     if (address != null) {
       setState(() => _isLoading = true);
       try {
@@ -252,7 +278,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
               // Wallet selection
               Text(
-                'Connect Wallet',
+                'Login with Wallet',
                 style: Theme.of(
                   context,
                 ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
@@ -320,7 +346,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                               ),
                             ),
                           )
-                        : const Text('Connect'),
+                        : const Text('Login'),
                   ),
                 ),
 
@@ -363,7 +389,20 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ),
           child: Row(
             children: [
-              Text(wallet.icon, style: const TextStyle(fontSize: 24)),
+              if (wallet.iconUrl != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    wallet.iconUrl!,
+                    width: 32,
+                    height: 32,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) =>
+                        Text(wallet.icon, style: const TextStyle(fontSize: 24)),
+                  ),
+                )
+              else
+                Text(wallet.icon, style: const TextStyle(fontSize: 24)),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -487,8 +526,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
 class MainScaffold extends StatefulWidget {
   final AppStateService appState;
+  final VoidCallback onSignOut;
+  final String? walletType;
 
-  const MainScaffold({super.key, required this.appState});
+  const MainScaffold({
+    super.key,
+    required this.appState,
+    required this.onSignOut,
+    required this.walletType,
+  });
 
   @override
   State<MainScaffold> createState() => _MainScaffoldState();
@@ -506,7 +552,11 @@ class _MainScaffoldState extends State<MainScaffold> {
       DashboardPage(appState: widget.appState),
       ExplorePage(appState: widget.appState),
       TransactionPage(appState: widget.appState),
-      ProfilePage(appState: widget.appState),
+      ProfilePage(
+        appState: widget.appState,
+        onSignOut: widget.onSignOut,
+        walletType: widget.walletType,
+      ),
     ];
   }
 

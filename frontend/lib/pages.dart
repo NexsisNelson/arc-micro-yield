@@ -1202,8 +1202,15 @@ class _PadButton extends StatelessWidget {
 
 class ProfilePage extends StatefulWidget {
   final AppStateService appState;
+  final VoidCallback onSignOut;
+  final String? walletType;
 
-  const ProfilePage({super.key, required this.appState});
+  const ProfilePage({
+    super.key,
+    required this.appState,
+    required this.onSignOut,
+    required this.walletType,
+  });
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -1238,6 +1245,16 @@ class _ProfilePageState extends State<ProfilePage> {
         title: const Text('Profile'),
         centerTitle: true,
         elevation: 0,
+        actions: [
+          TextButton.icon(
+            onPressed: widget.onSignOut,
+            icon: const Icon(Icons.logout, color: Colors.white),
+            label: const Text(
+              'Sign Out',
+              style: TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
@@ -1254,10 +1271,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
                   gradient: LinearGradient(
-                    colors: [
-                      Colors.indigo.shade400,
-                      Colors.indigo.shade600,
-                    ],
+                    colors: [Colors.indigo.shade400, Colors.indigo.shade600],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
@@ -1281,9 +1295,8 @@ class _ProfilePageState extends State<ProfilePage> {
                           children: [
                             Text(
                               'USDC Balance',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: Colors.white70,
-                              ),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: Colors.white70),
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -1301,9 +1314,8 @@ class _ProfilePageState extends State<ProfilePage> {
                           children: [
                             Text(
                               'Native Balance',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: Colors.white70,
-                              ),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: Colors.white70),
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -1323,7 +1335,7 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
             const SizedBox(height: 24),
-            
+
             // Wallet Address Card
             Card(
               shape: RoundedRectangleBorder(
@@ -1349,6 +1361,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       },
                       child: Row(
                         children: [
+                          _WalletLogo(walletType: widget.walletType),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               state.walletAddress,
@@ -1368,6 +1382,15 @@ class _ProfilePageState extends State<ProfilePage> {
                             color: Colors.indigo.shade600,
                           ),
                         ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: widget.onSignOut,
+                        icon: const Icon(Icons.logout),
+                        label: const Text('Sign Out'),
                       ),
                     ),
                   ],
@@ -1435,6 +1458,52 @@ class _ProfilePageState extends State<ProfilePage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _WalletLogo extends StatelessWidget {
+  final String? walletType;
+
+  const _WalletLogo({required this.walletType});
+
+  String? _logoUrl() {
+    return switch (walletType) {
+      'metamask' =>
+        'https://seeklogo.com/images/M/metamask-logo-FA14EDFE59-seeklogo.com.png',
+      'phantom' =>
+        'https://seeklogo.com/images/P/phantom-logo-84A228A62D-seeklogo.com.png',
+      'walletconnect' =>
+        'https://seeklogo.com/images/W/walletconnect-logo-76C4A11211-seeklogo.com.png',
+      _ => null,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final logoUrl = _logoUrl();
+    if (logoUrl != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.network(
+          logoUrl,
+          width: 34,
+          height: 34,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) {
+            return const CircleAvatar(
+              radius: 18,
+              child: Icon(Icons.account_balance_wallet, size: 18),
+            );
+          },
+        ),
+      );
+    }
+
+    return const CircleAvatar(
+      radius: 18,
+      backgroundColor: Colors.indigo,
+      child: Icon(Icons.vpn_key, color: Colors.white, size: 18),
     );
   }
 }

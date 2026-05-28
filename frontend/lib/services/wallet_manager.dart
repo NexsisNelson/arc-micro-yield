@@ -17,11 +17,13 @@ class WalletInfo {
   final String name;
   final String icon;
   final String type; // 'metamask', 'phantom', 'walletconnect', 'private_key'
-  
+  final String? iconUrl;
+
   WalletInfo({
     required this.name,
     required this.icon,
     required this.type,
+    this.iconUrl,
   });
 }
 
@@ -75,22 +77,24 @@ class WalletManager {
         name: 'MetaMask',
         icon: '🦊',
         type: 'metamask',
+        iconUrl:
+            'https://seeklogo.com/images/M/metamask-logo-FA14EDFE59-seeklogo.com.png',
       ),
       WalletInfo(
         name: 'Phantom',
         icon: '👻',
         type: 'phantom',
+        iconUrl:
+            'https://seeklogo.com/images/P/phantom-logo-84A228A62D-seeklogo.com.png',
       ),
       WalletInfo(
         name: 'WalletConnect',
         icon: '🔗',
         type: 'walletconnect',
+        iconUrl:
+            'https://seeklogo.com/images/W/walletconnect-logo-76C4A11211-seeklogo.com.png',
       ),
-      WalletInfo(
-        name: 'Private Key',
-        icon: '🔑',
-        type: 'private_key',
-      ),
+      WalletInfo(name: 'Private Key', icon: '🔑', type: 'private_key'),
     ];
   }
 
@@ -103,7 +107,9 @@ class WalletManager {
           : privateKey;
 
       if (!RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(cleanKey)) {
-        throw Exception('Invalid private key format (must be 64 hex characters)');
+        throw Exception(
+          'Invalid private key format (must be 64 hex characters)',
+        );
       }
 
       final credentials = EthPrivateKey.fromHex(cleanKey);
@@ -217,10 +223,8 @@ class WalletManager {
   double get usdcBalance => _usdcBalance;
 
   /// Get formatted native balance for display
-  String get formattedNativeBalance =>
-      _nativeBalance.toStringAsFixed(4);
+  String get formattedNativeBalance => _nativeBalance.toStringAsFixed(4);
 
   /// Get formatted USDC balance for display
-  String get formattedUsdcBalance =>
-      _usdcBalance.toStringAsFixed(2);
+  String get formattedUsdcBalance => _usdcBalance.toStringAsFixed(2);
 }
