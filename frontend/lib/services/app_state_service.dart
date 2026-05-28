@@ -132,12 +132,7 @@ class AppStateService extends ChangeNotifier {
       final totalTvl =
           totalAssetsBigInt.toDouble() / 1e6; // USDC has 6 decimals
 
-      // Fetch user's vault shares
-      final userSharesBigInt = await vaultService.getUserShares(userAddress);
-      final userUsdcValue = await vaultService.convertToAssets(
-        userSharesBigInt,
-      );
-      final userBalance = userUsdcValue.toDouble() / 1e6;
+      // (vault shares conversion removed - displaying wallet USDC instead)
 
       // Fetch native and USDC balances
       double nativeBalance = 0.0;
@@ -153,13 +148,14 @@ class AppStateService extends ChangeNotifier {
       // Calculate pool APY from allocations
       final poolApy = vaultService.calculatePoolAPY(_state.assetAllocations);
 
-      // Initialize compounded yield with user balance if first load
+      // Initialize compounded yield with wallet USDC balance if first load
       final compoundedYield = _state.compoundedYield == 0.0
-          ? userBalance
+          ? usdcBalance
           : _state.compoundedYield;
 
       _state = _state.copyWith(
-        totalBalance: userBalance,
+        // Show wallet USDC balance as the primary displayed balance
+        totalBalance: usdcBalance,
         nativeBalance: nativeBalance,
         globalTvl: totalTvl,
         poolNetApy: poolApy,
@@ -237,7 +233,8 @@ class AppStateService extends ChangeNotifier {
         vaultShares: shares.toStringAsFixed(2),
       );
 
-      final newBalance = _state.totalBalance + usdcAmount;
+      // After depositing, wallet USDC decreases
+      final newBalance = _state.totalBalance - usdcAmount;
       final newTransactions = [tx, ..._state.transactions];
 
       _state = _state.copyWith(
@@ -298,7 +295,8 @@ class AppStateService extends ChangeNotifier {
         vaultShares: sharesToRedeem.toStringAsFixed(2),
       );
 
-      final newBalance = _state.totalBalance - usdcAmount;
+      // After withdrawing, wallet USDC increases
+      final newBalance = _state.totalBalance + usdcAmount;
       final newTransactions = [tx, ..._state.transactions];
 
       _state = _state.copyWith(
