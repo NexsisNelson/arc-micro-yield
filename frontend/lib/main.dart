@@ -1,365 +1,544 @@
 import 'package:flutter/material.dart';
 import 'package:web3dart/web3dart.dart';
+import 'package:http/http.dart' as http;
 
 import 'services/arc_service.dart';
+import 'services/app_state_service.dart';
+import 'services/wallet_manager.dart';
+import 'services/vault_service.dart';
+import 'pages.dart';
 
-/// Arc Network testnet RPC endpoint used by the app.
+/// Arc Testnet RPC endpoint URL for blockchain communication
 const String arcRpcUrl = 'https://rpc.testnet.arc.network';
 
-/// Arc USDC wrapper address on Arc testnet.
+/// USDC token address on Arc blockchain
 const String arcUsdcAddress = '0x3600000000000000000000000000000000000000';
 
-void main() {
-  runApp(const ArcMicroYieldApp());
+/// Real World Arc vault contract address (set after deployment)
+/// TODO: Update with actual deployed vault address
+const String vaultAddress = '0x...';
+
+/// Application entry point
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const RealWorldArcApp());
 }
 
-class ArcMicroYieldApp extends StatelessWidget {
-  const ArcMicroYieldApp({super.key});
+/// Root widget for the Real World Arc DeFi dashboard application
+/// Manages app-level state and navigation between onboarding and main dashboard
+class RealWorldArcApp extends StatefulWidget {
+  const RealWorldArcApp({super.key});
+
+  @override
+  State<RealWorldArcApp> createState() => _RealWorldArcAppState();
+}
+
+class _RealWorldArcAppState extends State<RealWorldArcApp> {
+  AppStateService? _appState;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Arc Micro-Yield',
+      title: 'Real World Arc',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
         useMaterial3: true,
       ),
-      home: const HomePage(),
+      home: _appState == null
+          ? OnboardingPage(
+              onConnected: (appState) {
+                setState(() => _appState = appState);
+              },
+            )
+          : MainScaffold(appState: _appState!),
     );
   }
 }
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+class OnboardingPage extends StatefulWidget {
+  final ValueChanged<AppStateService> onConnected;
+
+  const OnboardingPage({super.key, required this.onConnected});
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<OnboardingPage> createState() => _OnboardingPageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _OnboardingPageState extends State<OnboardingPage> {
   final TextEditingController _privateKeyController = TextEditingController();
-  final TextEditingController _vaultAddressController = TextEditingController();
-  final TextEditingController _strategyManagerAddressController =
-      TextEditingController();
-
-  ArcService? _arcService;
+  final TextEditingController _addressController = TextEditingController();
+  final WalletManager _walletManager = WalletManager();
   bool _isLoading = false;
-  bool _isConnected = false;
-  String _status = 'Not connected';
-  String _accountAddress = '';
-  String _nativeBalance = '';
-  String _tokenBalance = '';
-  String _tokenDetails = '';
-  String _networkId = '';
+  String _error = '';
+  String? _selectedWalletType;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeWalletManager();
+  }
+
+  Future<void> _initializeWalletManager() async {
+    await _walletManager.initialize();
+    // Check if wallet was previously connected
+    if (_walletManager.isConnected) {
+      _continueWithConnectedWallet();
+    }
+  }
 
   @override
   void dispose() {
     _privateKeyController.dispose();
-    _vaultAddressController.dispose();
-    _strategyManagerAddressController.dispose();
-    _arcService?.dispose();
+    _addressController.dispose();
     super.dispose();
   }
 
-  /// Connects to the Arc testnet using the provided private key.
-  ///
-  /// This method reads the key from the text field, creates an ArcService
-  /// instance, retrieves the native balance and USDC token info, then updates
-  /// the UI state with the loaded account details.
-  Future<void> _connect() async {
+  /// Fetch wallet balances from RPC
+  Future<void> _fetchAndSetBalances(String address) async {
+    try {
+      final arcService = ArcService(rpcUrl: arcRpcUrl);
+      final ethereumAddr = EthereumAddress.fromHex(address);
+
+      final balances = await arcService.getAllBalances(
+        ethereumAddr,
+        usdcAddress: arcUsdcAddress,
+      );
+
+      _walletManager.updateBalances(
+        balances['native'] ?? 0.0,
+        balances['usdc'] ?? 0.0,
+      );
+
+      arcService.dispose();
+    } catch (e) {
+      // Log error but don't fail connection
+      debugPrint('Failed to fetch balances: $e');
+    }
+  }
+
+  /// Connect with private key (testnet)
+  Future<void> _connectWithPrivateKey() async {
     final privateKey = _privateKeyController.text.trim();
     if (privateKey.isEmpty) {
-      setState(() {
-        _status = 'Enter a private key to connect.';
-      });
+      setState(() => _error = 'Enter a private key');
       return;
     }
 
     setState(() {
       _isLoading = true;
-      _status = 'Connecting to Arc Testnet...';
+      _error = '';
     });
 
     try {
-      final service = ArcService(rpcUrl: arcRpcUrl);
-      final credentials = service.credentialsFromPrivateKey(privateKey);
-      final address = await service.addressFromPrivateKey(privateKey);
-      final nativeBalance = await service.getNativeBalance(address);
-      final tokenInfo = await service.getERC20TokenInfo(
-        EthereumAddress.fromHex(arcUsdcAddress),
-        address,
-      );
-      final networkId = await service.getChainId();
-
+      final address = await _walletManager.connectWithPrivateKey(privateKey);
+      await _fetchAndSetBalances(address.hexEip55);
+      if (!mounted) return;
+      await _initializeAppState(address.hexEip55);
+    } catch (e) {
       setState(() {
-        _arcService = service;
-        _isConnected = true;
-        _status = 'Connected to Arc Testnet';
-        _accountAddress = address.hex;
-        _nativeBalance = (nativeBalance.getValueInUnit(
-          EtherUnit.ether,
-        )).toStringAsFixed(6);
-        _tokenBalance =
-            (tokenInfo.balance / BigInt.from(10).pow(tokenInfo.decimals))
-                .toString();
-        _tokenDetails =
-            '${tokenInfo.name} (${tokenInfo.symbol}) • ${tokenInfo.decimals} decimals';
-        _networkId = networkId;
-      });
-    } catch (error) {
-      setState(() {
-        _status = 'Connection failed: ${error.toString()}';
-        _isConnected = false;
-      });
-    } finally {
-      setState(() {
+        _error = 'Connection failed: $e';
         _isLoading = false;
       });
     }
   }
 
-  /// Refreshes the current account balances from Arc Testnet.
-  ///
-  /// This uses the already-connected ArcService instance and updates the
-  /// native balance and USDC token balance in the UI.
-  Future<void> _refresh() async {
-    if (!_isConnected || _arcService == null || _accountAddress.isEmpty) {
-      setState(() {
-        _status = 'Connect before refreshing balances.';
-      });
+  /// Connect with external wallet (MetaMask, Phantom, WalletConnect)
+  Future<void> _connectWithExternalWallet(String walletType) async {
+    final address = _addressController.text.trim();
+    if (address.isEmpty) {
+      setState(() => _error = 'Enter a wallet address');
       return;
     }
 
     setState(() {
       _isLoading = true;
-      _status = 'Refreshing balances...';
+      _error = '';
     });
 
     try {
-      final address = EthereumAddress.fromHex(_accountAddress);
-      final nativeBalance = await _arcService!.getNativeBalance(address);
-      final tokenInfo = await _arcService!.getERC20TokenInfo(
-        EthereumAddress.fromHex(arcUsdcAddress),
-        address,
-      );
+      EthereumAddress ethereumAddr;
+
+      if (walletType == 'metamask') {
+        ethereumAddr = await _walletManager.connectWithMetaMask(address);
+      } else if (walletType == 'phantom') {
+        ethereumAddr = await _walletManager.connectWithPhantom(address);
+      } else if (walletType == 'walletconnect') {
+        ethereumAddr = await _walletManager.connectWithWalletConnect(address);
+      } else {
+        throw Exception('Unknown wallet type');
+      }
+
+      await _fetchAndSetBalances(ethereumAddr.hexEip55);
+      if (!mounted) return;
+      await _initializeAppState(ethereumAddr.hexEip55);
+    } catch (e) {
       setState(() {
-        _nativeBalance = nativeBalance
-            .getValueInUnit(EtherUnit.ether)
-            .toStringAsFixed(6);
-        _tokenBalance =
-            (tokenInfo.balance / BigInt.from(10).pow(tokenInfo.decimals))
-                .toString();
-        _tokenDetails =
-            '${tokenInfo.name} (${tokenInfo.symbol}) • ${tokenInfo.decimals} decimals';
-        _status = 'Balances refreshed';
-      });
-    } catch (error) {
-      setState(() {
-        _status = 'Refresh failed: ${error.toString()}';
-      });
-    } finally {
-      setState(() {
+        _error = 'Connection failed: $e';
         _isLoading = false;
       });
+    }
+  }
+
+  /// Initialize app state and navigate to dashboard
+  Future<void> _initializeAppState(String address) async {
+    try {
+      final arcService = ArcService(rpcUrl: arcRpcUrl);
+      final client = Web3Client(arcRpcUrl, http.Client());
+      final vaultService = VaultService(
+        rpcClient: client,
+        vaultAddress: vaultAddress,
+        usdcAddress: arcUsdcAddress,
+      );
+
+      final appState = AppStateService(
+        arcService: arcService,
+        vaultService: vaultService,
+        userAddress: address,
+      );
+      await appState.initialize();
+
+      if (!mounted) return;
+      widget.onConnected(appState);
+    } catch (e) {
+      setState(() {
+        _error = 'Failed to initialize app: $e';
+        _isLoading = false;
+      });
+    }
+  }
+
+  /// Continue with previously connected wallet
+  Future<void> _continueWithConnectedWallet() async {
+    final address = _walletManager.displayAddress;
+    if (address != null) {
+      setState(() => _isLoading = true);
+      try {
+        await _fetchAndSetBalances(address);
+        if (!mounted) return;
+        await _initializeAppState(address);
+      } catch (e) {
+        setState(() {
+          _error = 'Failed to reconnect: $e';
+          _isLoading = false;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Arc Micro-Yield'), centerTitle: true),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Arc Micro-Yield Dashboard',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Connect with a private key for a local wallet experience, then fetch balances and inspect the Arc USDC wrapper.',
-              style: TextStyle(fontSize: 16, height: 1.5),
-            ),
-            const SizedBox(height: 24),
-            _buildConnectionCard(),
-            const SizedBox(height: 20),
-            _buildAccountCard(),
-            const SizedBox(height: 20),
-            _buildContractCard(),
-            const SizedBox(height: 20),
-            _buildQuickActions(),
-            const SizedBox(height: 20),
-            Text(
-              'Status: $_status',
-              style: const TextStyle(fontSize: 14, color: Colors.black54),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildConnectionCard() {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Wallet Connection',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _privateKeyController,
-              decoration: const InputDecoration(
-                labelText: 'Private key',
-                hintText: '0x...',
-                border: OutlineInputBorder(),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 40),
+              Text(
+                'Arc Micro-Yield',
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-            ),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _isLoading ? null : _connect,
-              child: Text(_isConnected ? 'Reconnect' : 'Connect'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAccountCard() {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Wallet Summary',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            _summaryText(
-              'Network ID',
-              _networkId.isEmpty ? '5042002' : _networkId,
-            ),
-            const SizedBox(height: 8),
-            _summaryText(
-              'Account',
-              _accountAddress.isEmpty ? 'Not connected' : _accountAddress,
-            ),
-            const SizedBox(height: 8),
-            _summaryText(
-              'Native balance',
-              _nativeBalance.isEmpty ? '—' : '$_nativeBalance USDC',
-            ),
-            const SizedBox(height: 8),
-            _summaryText(
-              'USDC',
-              _tokenBalance.isEmpty ? '—' : '$_tokenBalance',
-            ),
-            const SizedBox(height: 8),
-            _summaryText(
-              'Token info',
-              _tokenDetails.isEmpty ? 'Arc USDC wrapper' : _tokenDetails,
-            ),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: _isLoading || !_isConnected ? null : _refresh,
-              child: const Text('Refresh balances'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildContractCard() {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Contract Configuration',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            _summaryText('RPC endpoint', arcRpcUrl),
-            const SizedBox(height: 8),
-            _summaryText('USDC ERC-20', arcUsdcAddress),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _vaultAddressController,
-              decoration: const InputDecoration(
-                labelText: 'Vault address',
-                hintText: 'Enter deployed MicroYieldVault address',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              Text(
+                'Your gateway to sustainable yield farming',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyLarge?.copyWith(color: Colors.grey[600]),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _strategyManagerAddressController,
-              decoration: const InputDecoration(
-                labelText: 'StrategyManager address',
-                hintText: 'Enter deployed StrategyManager address',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 48),
+
+              // Wallet selection
+              Text(
+                'Connect Wallet',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+
+              // Wallet options
+              ..._buildWalletOptions(),
+
+              const SizedBox(height: 24),
+
+              // Input field for the selected wallet type
+              if (_selectedWalletType != null) _buildInputForWalletType(),
+
+              if (_error.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    border: Border.all(color: Colors.red.shade200),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: Colors.red.shade600),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _error,
+                          style: TextStyle(
+                            color: Colors.red.shade600,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 24),
+
+              if (_selectedWalletType != null)
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _isLoading ? null : _handleConnect,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.indigo.shade600,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: _isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                Colors.white,
+                              ),
+                            ),
+                          )
+                        : const Text('Connect'),
+                  ),
+                ),
+
+              const SizedBox(height: 16),
+              Center(
+                child: Text(
+                  'Arc Testnet • Chain ID: 5042002',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildQuickActions() {
-    return Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      children: [
-        ElevatedButton(
-          onPressed: _isConnected ? _refresh : null,
-          child: const Text('Refresh status'),
+  List<Widget> _buildWalletOptions() {
+    final wallets = WalletManager.getAvailableWallets();
+    return wallets.map((wallet) {
+      final isSelected = _selectedWalletType == wallet.type;
+      return GestureDetector(
+        onTap: () {
+          setState(() {
+            _selectedWalletType = wallet.type;
+            _error = '';
+            _privateKeyController.clear();
+            _addressController.clear();
+          });
+        },
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: isSelected ? Colors.indigo.shade600 : Colors.grey.shade300,
+              width: isSelected ? 2 : 1,
+            ),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Text(wallet.icon, style: const TextStyle(fontSize: 24)),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      wallet.name,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        color: isSelected
+                            ? Colors.indigo.shade600
+                            : Colors.black,
+                      ),
+                    ),
+                    Text(
+                      _getWalletDescription(wallet.type),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isSelected)
+                Icon(Icons.check_circle, color: Colors.indigo.shade600),
+            ],
+          ),
         ),
-        ElevatedButton(
-          onPressed: () {},
-          child: const Text('View contract ABI'),
-        ),
-      ],
-    );
+      );
+    }).toList();
   }
 
-  Widget _summaryText(String label, String value) {
-    return RichText(
-      text: TextSpan(
-        text: '$label: ',
-        style: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          color: Colors.black87,
-        ),
+  Widget _buildInputForWalletType() {
+    if (_selectedWalletType == 'private_key') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextSpan(
-            text: value,
-            style: const TextStyle(
-              fontWeight: FontWeight.normal,
-              color: Colors.black87,
+          Text(
+            'Enter Private Key (Testnet Only)',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _privateKeyController,
+            decoration: InputDecoration(
+              hintText: '0x...',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              prefixIcon: const Icon(Icons.vpn_key),
             ),
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+          ),
+        ],
+      );
+    } else {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Wallet Address',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _addressController,
+            decoration: InputDecoration(
+              hintText: '0x...',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              prefixIcon: const Icon(Icons.account_balance_wallet),
+            ),
+            enableSuggestions: false,
+            autocorrect: false,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'For production, use ${_selectedWalletType == 'metamask'
+                ? 'MetaMask'
+                : _selectedWalletType == 'phantom'
+                ? 'Phantom'
+                : 'WalletConnect'} app to connect securely.',
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.orange.shade700,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      );
+    }
+  }
+
+  String _getWalletDescription(String type) {
+    return switch (type) {
+      'private_key' => 'For local testing and development',
+      'metamask' => 'Most popular Ethereum wallet',
+      'phantom' => 'Cross-chain wallet for EVM & Solana',
+      'walletconnect' => 'Connect 400+ wallets securely',
+      _ => '',
+    };
+  }
+
+  Future<void> _handleConnect() async {
+    if (_selectedWalletType == 'private_key') {
+      await _connectWithPrivateKey();
+    } else if (_selectedWalletType != null) {
+      await _connectWithExternalWallet(_selectedWalletType!);
+    }
+  }
+}
+
+class MainScaffold extends StatefulWidget {
+  final AppStateService appState;
+
+  const MainScaffold({super.key, required this.appState});
+
+  @override
+  State<MainScaffold> createState() => _MainScaffoldState();
+}
+
+class _MainScaffoldState extends State<MainScaffold> {
+  int _selectedIndex = 0;
+
+  late final List<Widget> _pages;
+
+  @override
+  void initState() {
+    super.initState();
+    _pages = [
+      DashboardPage(appState: widget.appState),
+      ExplorePage(appState: widget.appState),
+      TransactionPage(appState: widget.appState),
+      ProfilePage(appState: widget.appState),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: _pages[_selectedIndex],
+      bottomNavigationBar: NavigationBar(
+        onDestinationSelected: (int index) {
+          setState(() => _selectedIndex = index);
+        },
+        selectedIndex: _selectedIndex,
+        destinations: const [
+          NavigationDestination(
+            selectedIcon: Icon(Icons.home),
+            icon: Icon(Icons.home_outlined),
+            label: 'Dashboard',
+          ),
+          NavigationDestination(
+            selectedIcon: Icon(Icons.explore),
+            icon: Icon(Icons.explore_outlined),
+            label: 'Explore',
+          ),
+          NavigationDestination(
+            selectedIcon: Icon(Icons.swap_horiz),
+            icon: Icon(Icons.swap_horiz_outlined),
+            label: 'Trade',
+          ),
+          NavigationDestination(
+            selectedIcon: Icon(Icons.person),
+            icon: Icon(Icons.person_outlined),
+            label: 'Profile',
           ),
         ],
       ),

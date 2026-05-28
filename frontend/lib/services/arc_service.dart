@@ -1,5 +1,6 @@
-import 'package:http/http.dart';
+import 'dart:math' show pow;
 import 'package:web3dart/web3dart.dart';
+import 'package:http/http.dart';
 
 /// A simple container for on-chain ERC-20 token metadata and balance data.
 class ERC20TokenInfo {
@@ -101,6 +102,47 @@ class ArcService {
   Future<String> getChainId() async {
     final networkId = await client.getNetworkId();
     return networkId.toString();
+  }
+
+  /// Fetches native token balance for the given address
+  /// Returns balance in Wei (need to divide by 1e18 for display)
+  Future<BigInt> getNativeTokenBalance(EthereumAddress address) async {
+    final balance = await getNativeBalance(address);
+    return balance.getInWei;
+  }
+
+  /// Fetches USDC balance for the given address on Arc
+  /// USDC has 6 decimals, so divide result by 1e6 for display
+  Future<double> getUsdcBalance(
+    EthereumAddress address, {
+    String usdcAddress = '0x3600000000000000000000000000000000000000',
+  }) async {
+    try {
+      final tokenAddr = EthereumAddress.fromHex(usdcAddress);
+      final tokenInfo = await getERC20TokenInfo(tokenAddr, address);
+      return tokenInfo.balance.toDouble() / pow(10, tokenInfo.decimals);
+    } catch (e) {
+      throw Exception('Failed to fetch USDC balance: $e');
+    }
+  }
+
+  /// Fetches both native and USDC balances
+  /// Returns a map with 'native' and 'usdc' keys
+  Future<Map<String, double>> getAllBalances(
+    EthereumAddress address, {
+    String usdcAddress = '0x3600000000000000000000000000000000000000',
+  }) async {
+    try {
+      final nativeBalance = await getNativeTokenBalance(address);
+      final usdcBalance = await getUsdcBalance(address, usdcAddress: usdcAddress);
+      
+      return {
+        'native': nativeBalance.toDouble() / 1e18,
+        'usdc': usdcBalance,
+      };
+    } catch (e) {
+      throw Exception('Failed to fetch balances: $e');
+    }
   }
 
   /// Closes the underlying RPC client.

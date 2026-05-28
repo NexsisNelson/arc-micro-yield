@@ -1,8 +1,25 @@
-# Arc Micro-Yield Smart Contracts
+# Real World Arc - DeFi Smart Contracts & Flutter Dashboard
+
+Real World Arc is a comprehensive DeFi protocol combining smart contracts for tokenized real-world assets with a production-ready Flutter mobile dashboard. The protocol enables efficient, permissionless access to sophisticated yield strategies on the Arc blockchain.
+
+## Packages
+
+This monorepo contains two integrated packages:
+
+### 1. Smart Contracts (Foundry)
+- **Location**: Root directory (`src/`, `test/`, `script/`)
+- **Language**: Solidity
+- **Framework**: Foundry
+- **Purpose**: ERC4626 vault, strategy management, yield distribution
+
+### 2. Flutter Dashboard (Production-Ready)
+- **Location**: `frontend/` directory
+- **Language**: Dart/Flutter
+- **Purpose**: 4-page DeFi dashboard with real-time yield tracking
 
 ## Overview
 
-Arc Micro-Yield is a decentralized finance (DeFi) protocol that pools retail USDC to fractionally invest in high-yield, institutional real-world assets (RWAs) on the Arc blockchain. The protocol leverages Arc's sub-second finality and near-zero fees to enable efficient, permissionless access to sophisticated yield strategies.
+Real World Arc is a decentralized finance (DeFi) protocol that pools retail USDC to fractionally invest in high-yield, institutional real-world assets (RWAs) on the Arc blockchain. The protocol leverages Arc's sub-second finality and near-zero fees to enable efficient, permissionless access to sophisticated yield strategies.
 
 ## Architecture
 
